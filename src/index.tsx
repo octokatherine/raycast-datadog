@@ -1,5 +1,6 @@
-import { Action, ActionPanel, List, Icon } from "@raycast/api";
+import { Action, ActionPanel, List, Icon, LocalStorage } from "@raycast/api";
 import { configPath, initializeConfigFile } from "./utils";
+import { useEffect, useState } from "react";
 import fs from "fs";
 import YAML from "yaml";
 
@@ -39,31 +40,102 @@ class Dashboard {
   }
 }
 
+const FAVORITES_KEY = "favorites";
+
 export default function DashboardList() {
   initializeConfigFile();
   const config = fs.readFileSync(configPath).toString();
   const parsed = YAML.parse(config) as ParsedConfig;
   const dashboards = Object.entries(parsed.dashboards).map(([name, config]) => new Dashboard(name, config));
 
+  const [favorites, setFavorites] = useState<Set<string>>(new Set());
+  const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    LocalStorage.getItem<string>(FAVORITES_KEY).then((stored) => {
+      if (stored) {
+        setFavorites(new Set(JSON.parse(stored)));
+      }
+      setIsLoading(false);
+    });
+  }, []);
+
+  function toggleFavorite(name: string) {
+    const next = new Set(favorites);
+    if (next.has(name)) {
+      next.delete(name);
+    } else {
+      next.add(name);
+    }
+    setFavorites(next);
+    LocalStorage.setItem(FAVORITES_KEY, JSON.stringify([...next]));
+  }
+
+  const favoriteDashboards = dashboards.filter((d) => favorites.has(d.name));
+  const otherDashboards = dashboards.filter((d) => !favorites.has(d.name));
+
   return (
-    <List searchBarPlaceholder="Filter dashboards...">
-      {dashboards.map((dashboard) => (
-        <List.Item
-          id={dashboard.name}
-          key={dashboard.name}
-          title={dashboard.name}
-          icon={dashboard.hasOptions() ? Icon.ChevronRight : Icon.Document}
-          actions={<DashboardActions dashboard={dashboard} />}
-        />
-      ))}
+    <List searchBarPlaceholder="Filter dashboards..." isLoading={isLoading}>
+      {favoriteDashboards.length > 0 && (
+        <List.Section title="Favorites">
+          {favoriteDashboards.map((dashboard) => (
+            <List.Item
+              id={`fav-${dashboard.name}`}
+              key={`fav-${dashboard.name}`}
+              title={dashboard.name}
+              icon={Icon.Star}
+              actions={
+                <DashboardActions
+                  dashboard={dashboard}
+                  isFavorite={true}
+                  onToggleFavorite={() => toggleFavorite(dashboard.name)}
+                />
+              }
+            />
+          ))}
+        </List.Section>
+      )}
+      <List.Section title={favoriteDashboards.length > 0 ? "All Dashboards" : undefined}>
+        {otherDashboards.map((dashboard) => (
+          <List.Item
+            id={dashboard.name}
+            key={dashboard.name}
+            title={dashboard.name}
+            icon={dashboard.hasOptions() ? Icon.ChevronRight : Icon.Document}
+            actions={
+              <DashboardActions
+                dashboard={dashboard}
+                isFavorite={false}
+                onToggleFavorite={() => toggleFavorite(dashboard.name)}
+              />
+            }
+          />
+        ))}
+      </List.Section>
     </List>
   );
 }
 
-function DashboardActions({ dashboard }: { dashboard: Dashboard }) {
+type DashboardActionsProps = {
+  dashboard: Dashboard;
+  isFavorite: boolean;
+  onToggleFavorite: () => void;
+};
+
+function DashboardActions({ dashboard, isFavorite, onToggleFavorite }: DashboardActionsProps) {
+  const favoriteAction = (
+    <Action
+      title={isFavorite ? "Remove from Favorites" : "Add to Favorites"}
+      icon={isFavorite ? Icon.StarDisabled : Icon.Star}
+      shortcut={{ modifiers: ["cmd", "shift"], key: "f" }}
+      onAction={onToggleFavorite}
+    />
+  );
+
   return dashboard.hasOptions() ? (
     <ActionPanel>
       <Action.Push title="Choose Predefined View" target={<DashboardOptions dashboard={dashboard} />} />
+      {favoriteAction}
     </ActionPanel>
   ) : (
     <ActionPanel>
@@ -74,6 +146,7 @@ function DashboardActions({ dashboard }: { dashboard: Dashboard }) {
         content={dashboard.url()}
         shortcut={{ modifiers: ["cmd"], key: "c" }}
       />
+      {favoriteAction}
     </ActionPanel>
   );
 }
